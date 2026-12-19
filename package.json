@@ -1,0 +1,36 @@
+{
+  "name": "snaggingslop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile-friendly snag logger for a new-build house, with photo storage and PDF export.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "npm run build:server && npm run build:client",
+    "build:server": "tsc -p tsconfig.json",
+    "build:client": "tsc -p tsconfig.client.json",
+    "start": "node --disable-warning=ExperimentalWarning dist/server/index.js",
+    "dev": "npm run build && npm start",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LightnigAlex/SnaggingSlop.git"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "pdfkit": "^0.21.0",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.20.8",
+    "@types/pdfkit": "^0.17.7",
+    "typescript": "^7.1.2"
+  }
+}

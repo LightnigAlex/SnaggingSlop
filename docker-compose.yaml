@@ -1,0 +1,20 @@
+# TrueNAS SCALE: Apps -> Discover Apps -> ⋮ -> "Install via YAML", paste this in.
+# Change the two host paths to your datasets first (see README).
+services:
+  snagging:
+    image: ghcr.io/lightnigalex/snaggingslop:latest
+    # Or build straight from GitHub instead of pulling an image:
+    # build: https://github.com/LightnigAlex/SnaggingSlop.git#main
+    container_name: snagging
+    restart: unless-stopped
+    user: "568:568"
+    ports:
+      - "3080:3000"
+    environment:
+      TZ: Europe/London
+      # Uncomment to require a username/password (recommended if exposed beyond your LAN)
+      # AUTH_USER: me
+      # AUTH_PASSWORD: change-me
+    volumes:
+      - /mnt/tank/apps/snagging/db:/data/db
+      - /mnt/tank/apps/snagging/photos:/data/photos
