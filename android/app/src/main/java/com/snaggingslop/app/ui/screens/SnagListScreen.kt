@@ -53,7 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.snaggingslop.app.data.ExportRequest
 import com.snaggingslop.app.data.Priority
+import com.snaggingslop.app.data.sortedForReport
 import com.snaggingslop.app.data.Repository
 import com.snaggingslop.app.data.RoomEntity
 import com.snaggingslop.app.data.SnagWithPhotos
@@ -82,19 +84,6 @@ private val FILTERS = listOf(
     Filter("all", "All", emptySet()),
 )
 
-/** Same order as the server/PDF: room, then status, then priority, then number. */
-fun sortSnags(snags: List<SnagWithPhotos>, rooms: List<RoomEntity>): List<SnagWithPhotos> {
-    val roomOrder = rooms.withIndex().associate { (i, r) -> r.id to i }
-    return snags.sortedWith(
-        compareBy<SnagWithPhotos>(
-            { roomOrder[it.snag.roomId] ?: Int.MAX_VALUE },
-            { Status.of(it.snag.status).ordinal },
-            { 2 - Priority.of(it.snag.priority).ordinal },
-            { it.snag.serverId ?: Int.MAX_VALUE },
-            { it.snag.createdAt },
-        )
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,7 +106,7 @@ fun SnagListScreen(repo: Repository, nav: NavController, roomId: Int?, initialSt
     val scope = rememberCoroutineScope()
     val exporter = rememberExporter(repo)
 
-    val shown = sortSnags(all, rooms).filter { s ->
+    val shown = sortedForReport(all, rooms).filter { s ->
         (roomId == null || s.snag.roomId == roomId) &&
             (filter.statuses.isEmpty() || Status.of(s.snag.status) in filter.statuses) &&
             (query.isBlank() || listOf(s.snag.title, s.snag.description, s.snag.location, s.snag.builderRef, s.snag.category)
@@ -135,11 +124,13 @@ fun SnagListScreen(repo: Repository, nav: NavController, roomId: Int?, initialSt
                 },
                 actions = {
                     IconButton(enabled = !exporter.busy, onClick = {
-                        val params = buildList {
-                            roomId?.let { add("room=$it") }
-                            if (filter.statuses.isNotEmpty()) add("status=" + filter.statuses.joinToString(",") { it.key })
-                        }
-                        exporter.run("/api/export/pdf?" + params.joinToString("&"))
+                        exporter.run(
+                            ExportRequest(
+                                ExportRequest.Format.PDF,
+                                statuses = filter.statuses.map { it.key }.toSet(),
+                                roomIds = setOfNotNull(roomId),
+                            )
+                        )
                     }) {
                         if (exporter.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         else Icon(SnagIcons.Document, "PDF of this list")

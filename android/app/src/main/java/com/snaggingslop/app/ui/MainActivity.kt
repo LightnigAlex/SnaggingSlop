@@ -89,6 +89,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 @Composable
 fun SnagsRoot(repo: Repository) {
     val server by repo.server.collectAsStateWithLifecycle()
+    val local by repo.local.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
 
@@ -131,7 +132,7 @@ fun SnagsRoot(repo: Repository) {
                     }, onCancel = {})
                 }
                 composable(Routes.HOME) {
-                    if (server == null) {
+                    if (server == null && !local) {
                         LaunchedEffect(Unit) {
                             nav.navigate(Routes.SETUP) { popUpTo(Routes.HOME) { inclusive = true } }
                         }

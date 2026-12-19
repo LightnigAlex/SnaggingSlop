@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -56,6 +57,8 @@ class Repository(
     val syncState: StateFlow<SyncState> = _sync
 
     val server get() = prefs.server
+    val local get() = prefs.local
+    private val isLocal get() = prefs.local.value
     val rooms: Flow<List<RoomEntity>> = dao.rooms()
     val snags: Flow<List<SnagWithPhotos>> = dao.snags()
     val pendingCount: Flow<Int> = dao.pendingCount()
@@ -84,11 +87,16 @@ class Repository(
             reportedAt = if (status == Status.REPORTED) now else null,
             fixedAt = if (status == Status.FIXED || status == Status.CLOSED) now else null,
             closedAt = if (status == Status.CLOSED) now else null,
-            dirty = true,
+            dirty = !isLocal,
         )
         db.withTransaction {
-            dao.upsertSnag(snag)
-            dao.enqueue(OutboxEntity(op = Op.CREATE, snagUid = uid))
+            if (isLocal) {
+                // No server to hand out numbers: count up on the phone.
+                dao.upsertSnag(snag.copy(serverId = (dao.maxNumber() ?: 0) + 1))
+            } else {
+                dao.upsertSnag(snag)
+                dao.enqueue(OutboxEntity(op = Op.CREATE, snagUid = uid))
+            }
         }
         if (photoUris.isNotEmpty()) addPhotos(uid, photoUris, kind, requestSync = false)
         requestSync()
@@ -139,6 +147,10 @@ class Repository(
     }
 
     private suspend fun saveLocalChange(updated: SnagEntity, fields: List<String>) {
+        if (isLocal) {
+            dao.upsertSnag(updated.copy(dirty = false))
+            return
+        }
         db.withTransaction {
             dao.upsertSnag(updated.copy(dirty = true))
             val ops = dao.opsFor(updated.uid)
@@ -162,7 +174,7 @@ class Repository(
             val s = dao.getSnag(uid) ?: return@withTransaction
             dao.photosFor(uid).mapNotNullTo(files) { it.localPath }
             dao.deleteOpsFor(uid)
-            if (s.serverId != null) dao.enqueue(OutboxEntity(op = Op.DELETE, snagUid = uid, serverId = s.serverId))
+            if (s.serverId != null && !isLocal) dao.enqueue(OutboxEntity(op = Op.DELETE, snagUid = uid, serverId = s.serverId))
             dao.deletePhotosFor(uid)
             dao.deleteSnag(uid)
         }
@@ -192,8 +204,10 @@ class Repository(
                         url = null, thumbUrl = null, mediumUrl = null, localPath = file.path,
                     )
                 )
-                dao.enqueue(OutboxEntity(op = Op.PHOTO_UPLOAD, snagUid = uid, photoId = id))
-                dao.upsertSnag(s.copy(dirty = true))
+                if (!isLocal) {
+                    dao.enqueue(OutboxEntity(op = Op.PHOTO_UPLOAD, snagUid = uid, photoId = id))
+                    dao.upsertSnag(s.copy(dirty = true))
+                }
                 added++
             }
         }
@@ -207,7 +221,7 @@ class Repository(
             dao.upsertPhoto(p.copy(kind = kind.key))
             // A photo still waiting to upload will go up with its current kind.
             val ops = dao.opsForPhoto(photoId)
-            if (ops.none { it.op == Op.PHOTO_UPLOAD || it.op == Op.PHOTO_UPDATE }) {
+            if (!isLocal && ops.none { it.op == Op.PHOTO_UPLOAD || it.op == Op.PHOTO_UPDATE }) {
                 dao.enqueue(OutboxEntity(op = Op.PHOTO_UPDATE, snagUid = p.snagUid, photoId = photoId))
             }
         }
@@ -218,7 +232,7 @@ class Repository(
         var localFile: String? = null
         db.withTransaction {
             val p = dao.getPhoto(photoId) ?: return@withTransaction
-            val uploaded = dao.opsForPhoto(photoId).none { it.op == Op.PHOTO_UPLOAD }
+            val uploaded = !isLocal && dao.opsForPhoto(photoId).none { it.op == Op.PHOTO_UPLOAD }
             dao.deleteOpsForPhoto(photoId)
             if (uploaded) dao.enqueue(OutboxEntity(op = Op.PHOTO_DELETE, snagUid = p.snagUid, photoId = photoId))
             localFile = p.localPath
@@ -230,22 +244,70 @@ class Repository(
 
     // ---------------------------------------------------------------- online-only actions
 
-    suspend fun addRoom(name: String, floor: String) = online { api.addRoom(name, floor) }
-    suspend fun updateRoom(id: Int, name: String, floor: String) = online {
-        api.patchRoom(id, buildJsonObject { put("name", name); put("floor", floor) })
+    suspend fun addRoom(name: String, floor: String) {
+        if (!isLocal) return online { api.addRoom(name, floor) }
+        db.withTransaction {
+            if (dao.roomsNow().any { it.name.equals(name, ignoreCase = true) }) {
+                throw ApiException(409, "A room called \"$name\" already exists")
+            }
+            val sort = (dao.roomsNow().maxOfOrNull { it.sortOrder } ?: 0) + 10
+            dao.upsertRooms(listOf(RoomEntity((dao.maxRoomId() ?: 0) + 1, name, floor, sort)))
+        }
     }
-    suspend fun deleteRoom(id: Int) = online { api.deleteRoom(id) }
-    suspend fun moveRoom(id: Int, delta: Int) = online {
-        val order = dao.roomsNow().map { it.id }.toMutableList()
+
+    suspend fun updateRoom(id: Int, name: String, floor: String) {
+        if (!isLocal) return online { api.patchRoom(id, buildJsonObject { put("name", name); put("floor", floor) }) }
+        db.withTransaction {
+            if (dao.roomsNow().any { it.id != id && it.name.equals(name, ignoreCase = true) }) {
+                throw ApiException(409, "A room called \"$name\" already exists")
+            }
+            dao.roomsNow().firstOrNull { it.id == id }?.let { dao.upsertRooms(listOf(it.copy(name = name, floor = floor))) }
+        }
+    }
+
+    suspend fun deleteRoom(id: Int) {
+        if (!isLocal) return online { api.deleteRoom(id) }
+        db.withTransaction {
+            val n = dao.countInRoom(id)
+            if (n > 0) throw ApiException(409, "This room still has $n snag(s). Move or delete them first.")
+            dao.deleteRoom(id)
+        }
+    }
+
+    suspend fun moveRoom(id: Int, delta: Int) {
+        val rooms = dao.roomsNow()
+        val order = rooms.map { it.id }.toMutableList()
         val i = order.indexOf(id)
         val j = i + delta
-        if (i < 0 || j !in order.indices) return@online
+        if (i < 0 || j !in order.indices) return
         order[i] = order[j].also { order[j] = order[i] }
-        order.forEachIndexed { k, rid -> api.patchRoom(rid, buildJsonObject { put("sort_order", (k + 1) * 10) }) }
+        if (isLocal) {
+            dao.upsertRooms(order.mapIndexed { k, rid -> rooms.first { it.id == rid }.copy(sortOrder = (k + 1) * 10) })
+        } else online {
+            order.forEachIndexed { k, rid -> api.patchRoom(rid, buildJsonObject { put("sort_order", (k + 1) * 10) }) }
+        }
     }
-    suspend fun saveSettings(values: Map<String, String>) = online { api.saveSettings(values) }
 
-    suspend fun download(pathAndQuery: String, dir: File): File = api.download(pathAndQuery, dir)
+    suspend fun saveSettings(values: Map<String, String>) {
+        if (!isLocal) return online { api.saveSettings(values) }
+        val current = settings.first()
+        dao.putKv(KvEntity(KEY_SETTINGS, api.json.encodeToString(stringMap, current + values)))
+    }
+
+    /**
+     * Makes a PDF or CSV report. With a NAS, the server makes it (after offline
+     * changes are pushed, so they're included); in local mode the phone does.
+     */
+    suspend fun export(request: ExportRequest, dir: File): File {
+        if (isLocal) {
+            val all = snags.first()
+            val rooms = dao.roomsNow()
+            val chosen = sortedForReport(all, rooms).filter { request.matches(it.snag) }
+            return LocalReports(photos.context).write(request, chosen, rooms, settings.first(), dir)
+        }
+        sync()
+        return api.download(request.serverPath(), dir)
+    }
 
     /** Runs a server-only change, then refreshes the local copy. */
     private suspend fun online(block: suspend () -> Unit) {
@@ -259,26 +321,81 @@ class Repository(
 
     /** Points the app at a (possibly different) server. Local data is wiped if the address changes. */
     suspend fun connect(config: ServerConfig) {
-        val old = prefs.server.value
-        if (old != null && old.url != config.url) {
-            mutex.withLock {
-                withContext(Dispatchers.IO) { db.clearAllTables() }
-                photos.pendingDir.listFiles()?.forEach { it.delete() }
-                _sync.value = SyncState()
-            }
+        if (isLocal) {
+            moveToServer(config)
+            sync()
+            return
         }
+        val old = prefs.server.value
+        if (old != null && old.url != config.url) wipe()
         prefs.save(config)
         sync()
+    }
+
+    /** Phone-only mode: no server; rooms start from the default list. Any server copy on the phone is dropped. */
+    suspend fun useLocally() {
+        if (isLocal) return
+        wipe()
+        prefs.setLocal()
+        db.withTransaction {
+            dao.upsertRooms(DEFAULT_ROOMS.mapIndexed { i, (name, floor) -> RoomEntity(i + 1, name, floor, (i + 1) * 10) })
+            dao.putKv(KvEntity(KEY_SETTINGS, api.json.encodeToString(stringMap, mapOf("propertyName" to "My New Build"))))
+        }
+    }
+
+    /**
+     * From local mode to a NAS, keeping everything: rooms are matched by name
+     * (missing ones are created on the server), then every snag and photo is
+     * queued for upload exactly like changes made offline.
+     */
+    private suspend fun moveToServer(config: ServerConfig) = mutex.withLock {
+        prefs.save(config)
+        try {
+            val localRooms = dao.roomsNow()
+            var serverRooms = api.sync().rooms
+            val missing = localRooms.filter { lr -> serverRooms.none { it.name.equals(lr.name, ignoreCase = true) } }
+            for (r in missing) api.addRoom(r.name, r.floor)
+            val data = api.sync()
+            serverRooms = data.rooms
+            val roomMap = localRooms.associate { lr -> lr.id to serverRooms.first { it.name.equals(lr.name, ignoreCase = true) }.id }
+
+            val localSettings = settings.first()
+            if (data.settings["propertyName"].isNullOrBlank() || data.settings["propertyName"] == "My New Build") {
+                api.saveSettings(localSettings.filterValues { it.isNotBlank() })
+            }
+
+            db.withTransaction {
+                for (s in dao.allSnags().sortedBy { it.serverId ?: Int.MAX_VALUE }) {
+                    dao.upsertSnag(s.copy(roomId = roomMap[s.roomId] ?: s.roomId, serverId = null, dirty = true))
+                    dao.enqueue(OutboxEntity(op = Op.CREATE, snagUid = s.uid))
+                    for (p in dao.photosFor(s.uid).sortedBy { it.createdAt }) {
+                        if (p.localPath != null) dao.enqueue(OutboxEntity(op = Op.PHOTO_UPLOAD, snagUid = s.uid, photoId = p.id))
+                    }
+                }
+                dao.clearRooms()
+                dao.upsertRooms(serverRooms.map { it.toEntity() })
+            }
+        } catch (e: Exception) {
+            prefs.setLocal() // nothing local was changed; stay on the phone
+            throw e
+        }
+    }
+
+    private suspend fun wipe() = mutex.withLock {
+        withContext(Dispatchers.IO) { db.clearAllTables() }
+        photos.pendingDir.listFiles()?.forEach { it.delete() }
+        _sync.value = SyncState()
     }
 
     // ---------------------------------------------------------------- sync
 
     fun requestSync() {
-        scope.launch { sync() }
+        if (!isLocal) scope.launch { sync() }
     }
 
     /** Push queued changes, then pull everything. Returns true if fully in sync. */
     suspend fun sync(): Boolean = mutex.withLock {
+        if (isLocal) return true // nothing to sync with
         if (prefs.server.value == null) return false
         _sync.update { it.copy(running = true) }
         try {
@@ -443,6 +560,17 @@ class Repository(
         private const val KEY_LAST_SYNC = "last_sync"
         private val stringMap = MapSerializer(String.serializer(), String.serializer())
         private val ALL_FIELDS = listOf("room_id", "title", "description", "location", "category", "priority", "status", "builder_ref")
+        /** Same starting rooms as the server (src/server/db.ts). */
+        val DEFAULT_ROOMS = listOf(
+            "Living Room" to "Ground floor", "Family Room" to "Ground floor", "Dining Room" to "Ground floor",
+            "Kitchen" to "Ground floor", "Utility" to "Ground floor", "Downstairs WC" to "Ground floor",
+            "Under Stairs Cupboard" to "Ground floor", "Garage" to "Ground floor",
+            "Bedroom 1" to "First floor", "Dressing Room" to "First floor", "En-suite 1" to "First floor",
+            "Bedroom 2" to "First floor", "En-suite 2" to "First floor", "Bedroom 3" to "First floor",
+            "Bedroom 4" to "First floor", "Bedroom 5" to "First floor", "Bathroom" to "First floor",
+            "Landing" to "First floor", "Landing Cupboard" to "First floor", "External" to "Outside",
+        )
+
         val DEFAULT_CATEGORIES = listOf(
             "paint", "plaster", "joinery", "doors & windows", "flooring", "tiling", "plumbing",
             "electrical", "heating", "kitchen", "sealant", "brickwork", "roofing", "cleaning", "other",

@@ -21,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -63,11 +65,27 @@ fun SetupScreen(repo: Repository, editing: Boolean, onDone: () -> Unit, onCancel
     var busy by remember { mutableStateOf(false) }
     var confirmWipe by remember { mutableStateOf<ServerConfig?>(null) }
     val pending by repo.pendingCount.collectAsStateWithLifecycle(0)
+    val local by repo.local.collectAsStateWithLifecycle()
+    val snagCount = repo.snags.collectAsStateWithLifecycle(emptyList()).value.size
+    var confirmLocal by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun save(cfg: ServerConfig) = scope.launch(Dispatchers.Main.immediate) {
         busy = true
-        repo.connect(cfg)
+        try {
+            repo.connect(cfg)
+            onDone()
+        } catch (e: Exception) {
+            error = "Couldn't move your snags to the NAS: ${e.message}. Nothing was changed on this phone."
+            canSaveAnyway = false
+        } finally {
+            busy = false
+        }
+    }
+
+    fun goLocal() = scope.launch(Dispatchers.Main.immediate) {
+        busy = true
+        repo.useLocally()
         busy = false
         onDone()
     }
@@ -106,6 +124,19 @@ fun SetupScreen(repo: Repository, editing: Boolean, onDone: () -> Unit, onCancel
         }
     }
 
+    if (confirmLocal) AlertDialog(
+        onDismissRequest = { confirmLocal = false },
+        title = { Text("Use on this phone only?") },
+        text = {
+            Text(
+                "Your snags stay on the NAS, but this phone will start a fresh list of its own." +
+                    if (pending > 0) " $pending change(s) not yet uploaded will be lost." else ""
+            )
+        },
+        confirmButton = { TextButton(onClick = { confirmLocal = false; goLocal() }) { Text("Switch") } },
+        dismissButton = { TextButton(onClick = { confirmLocal = false }) { Text("Cancel") } },
+    )
+
     confirmWipe?.let { cfg ->
         AlertDialog(
             onDismissRequest = { confirmWipe = null },
@@ -125,12 +156,19 @@ fun SetupScreen(repo: Repository, editing: Boolean, onDone: () -> Unit, onCancel
                 Image(painterResource(R.mipmap.ic_launcher_foreground), null, Modifier.fillMaxSize())
             }
             Text(
-                if (editing) "Server address" else "Connect to your NAS",
+                when {
+                    local -> "Connect a NAS"
+                    editing -> "Server address"
+                    else -> "Connect to your NAS"
+                },
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "Enter the address of the Snagging app on your TrueNAS: the one you'd type into a browser, " +
+                if (local) "Enter the address of the Snagging app on your NAS, e.g. 192.168.1.50:3080. " +
+                    (if (snagCount == 1) "Your snag and its photos" else "Your $snagCount snags and their photos") + " will be uploaded to it, " +
+                    "and rooms are matched by name (any missing ones are added). From then on the app syncs with the NAS."
+                else "Enter the address of the Snagging app on your TrueNAS: the one you'd type into a browser, " +
                     "e.g. 192.168.1.50:3080. Once connected, the app keeps working offline and catches up when it can reach the NAS again.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -169,6 +207,20 @@ fun SetupScreen(repo: Repository, editing: Boolean, onDone: () -> Unit, onCancel
                 TextButton(onClick = {
                     Prefs.normalise(url)?.let { saveChecked(ServerConfig(it, user.trim().ifEmpty { null }, pass.ifEmpty { null })) }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Save this address anyway") }
+            }
+            if (!local) {
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Text(if (editing) "Stop using the NAS?" else "No NAS?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Keep everything on this phone instead. Reports are made on the phone too, and you can connect a NAS later. " +
+                        "Your snags move across when you do.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = { if (editing) confirmLocal = true else goLocal() },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Use on this phone only") }
             }
             if (editing) TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
             Spacer(Modifier.height(8.dp))

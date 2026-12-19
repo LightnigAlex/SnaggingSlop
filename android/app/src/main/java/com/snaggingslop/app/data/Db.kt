@@ -35,7 +35,7 @@ data class RoomEntity(
 data class SnagEntity(
     /** Client-generated id; the server stores it too, so it survives offline creation. */
     @PrimaryKey val uid: String,
-    /** The server's #number, null until the snag has been uploaded. */
+    /** The snag's #number: the server's id, or (in local mode) assigned on the phone. Null until uploaded. */
     val serverId: Int?,
     val roomId: Int,
     val title: String,
@@ -64,7 +64,7 @@ data class PhotoEntity(
     val url: String?,
     val thumbUrl: String?,
     val mediumUrl: String?,
-    /** Set while the photo only exists on the phone (waiting to upload). */
+    /** Set while the photo only exists on the phone: waiting to upload, or for good in local mode. */
     val localPath: String?,
 )
 
@@ -135,6 +135,18 @@ interface SnagDao {
 
     @Upsert
     suspend fun upsertSnags(snags: List<SnagEntity>)
+
+    @Query("SELECT MAX(serverId) FROM snags")
+    suspend fun maxNumber(): Int?
+
+    @Query("SELECT MAX(id) FROM rooms")
+    suspend fun maxRoomId(): Int?
+
+    @Query("DELETE FROM rooms WHERE id = :id")
+    suspend fun deleteRoom(id: Int)
+
+    @Query("SELECT COUNT(*) FROM snags WHERE roomId = :roomId")
+    suspend fun countInRoom(roomId: Int): Int
 
     @Query("UPDATE snags SET serverId = :serverId WHERE uid = :uid")
     suspend fun setServerId(uid: String, serverId: Int)

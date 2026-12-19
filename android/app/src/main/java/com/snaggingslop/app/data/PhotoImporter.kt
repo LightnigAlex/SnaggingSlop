@@ -17,7 +17,7 @@ import kotlin.math.max
  * Copies a photo (camera or gallery) into app storage as an upright JPEG no
  * bigger than 2560px. It waits there until it has been uploaded.
  */
-class PhotoImporter(private val context: Context) {
+class PhotoImporter(val context: Context) {
     val pendingDir: File get() = File(context.filesDir, "pending-photos").apply { mkdirs() }
 
     suspend fun import(uri: Uri, photoId: String): File = withContext(Dispatchers.IO) {

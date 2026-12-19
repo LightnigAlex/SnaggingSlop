@@ -1,6 +1,9 @@
 package com.snaggingslop.app
 
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -55,5 +58,34 @@ class FirstRunTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Save this address anyway").fetchSemanticsNodes().isNotEmpty() }
         compose.onRoot().captureRoboImage("screenshots/00b-setup-error.png")
         assertEquals(null, rig.prefs.server.value)
+    }
+
+    @Test
+    fun phoneOnlyNeedsNoServer() {
+        val rig = TestRig(ApplicationProvider.getApplicationContext())
+        compose.setContent { SnagsTheme(dynamicColor = false) { SnagsRoot(rig.repo) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Use on this phone only").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Kitchen").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(true, rig.prefs.local.value)
+        // No sync icon when there's nothing to sync with
+        assertEquals(0, compose.onAllNodes(hasContentDescription("Synced")).fetchSemanticsNodes().size)
+        compose.onRoot().captureRoboImage("screenshots/13-local-home.png")
+
+        compose.onNodeWithText("Kitchen").performClick()
+        compose.onNodeWithContentDescription("Add snag").performClick()
+        compose.onNode(hasText("What's wrong?")).performTextInput("Hob wobbles")
+        compose.onNodeWithText("Save snag").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Snag #1").fetchSemanticsNodes().isNotEmpty() }
+        compose.onRoot().captureRoboImage("screenshots/14-local-detail.png")
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/15-local-settings.png")
+        compose.onNodeWithText("Connect a NAS").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/16-connect-nas.png")
     }
 }

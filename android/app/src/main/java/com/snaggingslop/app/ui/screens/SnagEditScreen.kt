@@ -90,6 +90,7 @@ fun SnagEditScreen(repo: Repository, nav: NavController, uid: String?, initialRo
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val creating = uid == null
+    val local by repo.local.collectAsStateWithLifecycle()
 
     var loaded by rememberSaveable { mutableStateOf(creating) }
     var serverId by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -261,7 +262,7 @@ fun SnagEditScreen(repo: Repository, nav: NavController, uid: String?, initialRo
                 Text("Save & add another")
             }
             Text(
-                "Saved on this phone straight away, and uploaded to the NAS when it's reachable.",
+                if (local) "Saved on this phone." else "Saved on this phone straight away, and uploaded to the NAS when it's reachable.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -60,6 +60,7 @@ fun RoomsScreen(repo: Repository, nav: NavController) {
     val snags by repo.snags.collectAsStateWithLifecycle(emptyList())
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
+    val local by repo.local.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RoomEdit?>(null) }
     var deleting by remember { mutableStateOf<RoomEntity?>(null) }
@@ -156,7 +157,7 @@ fun RoomsScreen(repo: Repository, nav: NavController) {
                 }
                 item {
                     Text(
-                        "Rooms with snags can't be deleted. Room changes need a connection to the NAS.",
+                        "Rooms with snags can't be deleted." + if (local) "" else " Room changes need a connection to the NAS.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(8.dp),

@@ -57,6 +57,7 @@ import java.time.Instant
 @Composable
 fun SettingsScreen(repo: Repository, nav: NavController) {
     val server by repo.server.collectAsStateWithLifecycle()
+    val local by repo.local.collectAsStateWithLifecycle()
     val sync by repo.syncState.collectAsStateWithLifecycle()
     val pending by repo.pendingCount.collectAsStateWithLifecycle(0)
     val lastSync by repo.lastSync.collectAsStateWithLifecycle(null)
@@ -87,8 +88,33 @@ fun SettingsScreen(repo: Repository, nav: NavController) {
             Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SectionLabel("Sync")
-            Card(colors = cardColors) {
+            if (local) {
+                SectionLabel("Storage")
+                Card(colors = cardColors) {
+                    ListItem(
+                        colors = itemColors,
+                        leadingContent = { Icon(Icons.Default.Home, null) },
+                        headlineContent = { Text("On this phone only") },
+                        supportingContent = {
+                            Text(
+                                "Snags and photos are stored on this phone. Uninstalling the app deletes them, " +
+                                    "so export a PDF now and then as a backup."
+                            )
+                        },
+                    )
+                    ListItem(
+                        colors = itemColors,
+                        leadingContent = { Icon(SnagIcons.CloudUpload, null) },
+                        headlineContent = { Text("Connect a NAS") },
+                        supportingContent = { Text("Move your snags to a Snagging server and sync from then on") },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                        modifier = Modifier.clickable { nav.navigate(Routes.SERVER) },
+                    )
+                }
+            }
+
+            if (!local) SectionLabel("Sync")
+            if (!local) Card(colors = cardColors) {
                 ListItem(
                     colors = itemColors,
                     leadingContent = {
@@ -137,8 +163,8 @@ fun SettingsScreen(repo: Repository, nav: NavController) {
                 }
             }
 
-            SectionLabel("Server")
-            Card(colors = cardColors) {
+            if (!local) SectionLabel("Server")
+            if (!local) Card(colors = cardColors) {
                 ListItem(
                     colors = itemColors,
                     headlineContent = { Text(server?.url ?: "Not set") },
@@ -174,7 +200,7 @@ fun SettingsScreen(repo: Repository, nav: NavController) {
                                 repo.saveSettings(mapOf("propertyName" to name, "address" to address, "builder" to builder, "preparedBy" to preparedBy))
                                 "Saved"
                             } catch (e: Exception) {
-                                "Couldn't save. Are you connected to the NAS? (${e.message})"
+                                if (local) "Couldn't save: ${e.message}" else "Couldn't save. Are you connected to the NAS? (${e.message})"
                             }
                             snackbar.showSnackbar(msg)
                         }

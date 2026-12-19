@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.snaggingslop.app.data.ExportRequest
 import com.snaggingslop.app.data.Repository
 import com.snaggingslop.app.data.Status
 import com.snaggingslop.app.ui.LocalSnackbar
@@ -56,11 +57,14 @@ fun ExportScreen(repo: Repository) {
     val matching = snags.count { s -> s.snag.status in statuses && s.snag.roomId !in excludedRooms }
     val canExport = statuses.isNotEmpty() && selectedRooms.isNotEmpty() && !exporter.busy
 
-    fun query(pdf: Boolean): String = buildList {
-        if (statuses.size < Status.entries.size) add("status=" + statuses.joinToString(","))
-        if (excludedRooms.isNotEmpty()) add("room=" + selectedRooms.joinToString(",") { it.id.toString() })
-        if (pdf && !withPhotos) add("photos=0")
-    }.joinToString("&")
+    val local by repo.local.collectAsStateWithLifecycle()
+
+    fun request(format: ExportRequest.Format) = ExportRequest(
+        format,
+        statuses = if (statuses.size < Status.entries.size) statuses.toSet() else emptySet(),
+        roomIds = if (excludedRooms.isNotEmpty()) selectedRooms.map { it.id }.toSet() else emptySet(),
+        includePhotos = withPhotos,
+    )
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Export") }) },
@@ -105,12 +109,13 @@ fun ExportScreen(repo: Repository) {
                 }
             }
             Text(
-                "$matching snag${if (matching == 1) "" else "s"} selected. Reports are made by the NAS, so you need to be connected to it.",
+                "$matching snag${if (matching == 1) "" else "s"} selected. " +
+                    if (local) "Reports are made on this phone." else "Reports are made by the NAS, so you need to be connected to it.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(
-                onClick = { exporter.run("/api/export/pdf?" + query(true)) },
+                onClick = { exporter.run(request(ExportRequest.Format.PDF)) },
                 enabled = canExport,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
@@ -120,7 +125,7 @@ fun ExportScreen(repo: Repository) {
                 }
             }
             OutlinedButton(
-                onClick = { exporter.run("/api/export/csv?" + query(false)) },
+                onClick = { exporter.run(request(ExportRequest.Format.CSV)) },
                 enabled = canExport,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Icon(SnagIcons.Table, null); Text("  Spreadsheet (CSV)") }

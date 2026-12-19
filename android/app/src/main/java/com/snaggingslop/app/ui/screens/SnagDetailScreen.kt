@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.snaggingslop.app.data.ExportRequest
 import com.snaggingslop.app.data.PhotoEntity
 import com.snaggingslop.app.data.PhotoKind
 import com.snaggingslop.app.data.Priority
@@ -178,7 +179,7 @@ fun SnagDetailScreen(repo: Repository, nav: NavController, uid: String) {
                                 leadingIcon = { Icon(SnagIcons.Document, null) },
                                 onClick = {
                                     menu = false
-                                    snag.serverId?.let { exporter.run("/api/export/pdf?ids=$it") }
+                                    snag.serverId?.let { exporter.run(ExportRequest(ExportRequest.Format.PDF, numbers = setOf(it))) }
                                 },
                                 enabled = snag.serverId != null,
                             )
@@ -245,7 +246,7 @@ fun SnagDetailScreen(repo: Repository, nav: NavController, uid: String) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("New photos are", style = MaterialTheme.typography.bodyMedium)
                     PhotoKind.entries.forEach { k ->
-                        FilterChip(selected = newKind == k, onClick = { newKind = k }, label = { Text(if (k == PhotoKind.BEFORE) "Before (the snag)" else "After (fixed)") })
+                        FilterChip(selected = newKind == k, onClick = { newKind = k }, label = { Text(k.label) })
                     }
                 }
             }

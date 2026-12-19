@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaggingslop.app.data.ApiException
+import com.snaggingslop.app.data.ExportRequest
 import com.snaggingslop.app.data.Repository
 import com.snaggingslop.app.data.SnagEntity
 import com.snaggingslop.app.data.Priority
@@ -54,6 +55,8 @@ import java.util.UUID
 /** Cloud icon in the top bar: synced / uploading / offline, with the number of queued changes. */
 @Composable
 fun SyncAction(repo: Repository) {
+    val local by repo.local.collectAsStateWithLifecycle()
+    if (local) return // everything lives on the phone; nothing to sync
     val state by repo.syncState.collectAsStateWithLifecycle()
     val pending by repo.pendingCount.collectAsStateWithLifecycle(0)
     IconButton(onClick = { repo.requestSync() }) {
@@ -129,11 +132,11 @@ fun snagAsText(s: SnagEntity, roomName: String): String = listOfNotNull(
     s.description.takeIf { it.isNotBlank() },
 ).joinToString("\n")
 
-class Exporter(val busy: Boolean, val run: (pathAndQuery: String) -> Unit)
+class Exporter(val busy: Boolean, val run: (ExportRequest) -> Unit)
 
 /**
- * Downloads a PDF/CSV from the server (after pushing any offline changes so
- * they're included), then offers Open / Share / Save to Downloads.
+ * Makes a PDF/CSV (on the NAS, or on the phone in local mode), then offers
+ * Open / Share / Save to Downloads.
  */
 @Composable
 fun rememberExporter(repo: Repository): Exporter {
@@ -195,17 +198,21 @@ fun rememberExporter(repo: Repository): Exporter {
         )
     }
 
-    return Exporter(busy) { path ->
+    return Exporter(busy) { request ->
         if (busy) return@Exporter
         scope.launch(Dispatchers.Main.immediate) {
             busy = true
             try {
-                repo.sync()
-                file = repo.download(path, File(context.cacheDir, "exports"))
-            } catch (_: IOException) {
-                snackbar.showSnackbar("Exports are made by the server: connect to it and try again")
+                file = repo.export(request, File(context.cacheDir, "exports"))
+            } catch (e: IOException) {
+                snackbar.showSnackbar(
+                    if (repo.local.value) "Couldn't save the report: ${e.message}"
+                    else "Exports are made by the server: connect to it and try again"
+                )
             } catch (e: ApiException) {
                 snackbar.showSnackbar(e.message ?: "Export failed")
+            } catch (e: Exception) {
+                snackbar.showSnackbar("Couldn't make the report: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 busy = false
             }

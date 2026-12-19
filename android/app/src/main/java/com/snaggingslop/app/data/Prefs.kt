@@ -12,24 +12,38 @@ data class ServerConfig(val url: String, val username: String? = null, val passw
     }
 }
 
-/** Server address + optional login, in private app storage. */
+/**
+ * Where snags live: on a NAS (server address + optional login), or only on
+ * this phone ("local mode"). Neither set means the app hasn't been set up yet.
+ */
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("snags", Context.MODE_PRIVATE)
     private val _server = MutableStateFlow(load())
+    private val _local = MutableStateFlow(sp.getBoolean("local_mode", false))
     val server: StateFlow<ServerConfig?> = _server
+    val local: StateFlow<Boolean> = _local
 
     private fun load(): ServerConfig? {
+        if (sp.getBoolean("local_mode", false)) return null
         val url = sp.getString("server_url", null) ?: return null
         return ServerConfig(url, sp.getString("auth_user", null), sp.getString("auth_pass", null))
     }
 
     fun save(config: ServerConfig) {
         sp.edit()
+            .putBoolean("local_mode", false)
             .putString("server_url", config.url)
             .putString("auth_user", config.username ?: "")
             .putString("auth_pass", config.password ?: "")
             .apply()
         _server.value = config
+        _local.value = false
+    }
+
+    fun setLocal() {
+        sp.edit().putBoolean("local_mode", true).remove("server_url").remove("auth_user").remove("auth_pass").apply()
+        _server.value = null
+        _local.value = true
     }
 
     companion object {

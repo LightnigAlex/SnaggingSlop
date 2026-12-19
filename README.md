@@ -74,6 +74,8 @@ If you expose the app outside your LAN, put it behind a reverse proxy with HTTPS
 
 On first launch it asks for your TrueNAS address, e.g. `192.168.1.50:3080`. You can change it later under Settings → Server.
 
+**No NAS? Use it on the phone only.** Choose *Use on this phone only* at setup and everything (rooms, snags, photos, property details) is stored on the phone, with PDF and CSV reports generated on the phone too. If you get a NAS later, Settings → *Connect a NAS* uploads all your snags and photos to it (rooms are matched by name; missing ones are created) and the app syncs from then on. In phone-only mode, uninstalling the app deletes your snags, so export a PDF now and then.
+
 **Getting the APK**: every push to `main` runs `.github/workflows/android.yml`, which tests the app against a real server and then attaches `snags.apk` to the **"Android app (latest)"** release on GitHub. Open that on your phone, download `snags.apk` and open it. Android asks you to allow installs from your browser or file manager the first time.
 
 All builds are signed with the same key (`android/app/snags.keystore`, committed on purpose), so new versions install over old ones and keep your data. That key is only for sideloading. Don't reuse it for a Play Store release.
@@ -97,7 +99,7 @@ node scripts/seed-demo.cjs http://127.0.0.1:3000
 cd android && SNAGS_SERVER=http://127.0.0.1:3000 ./gradlew recordRoborazziDebug
 ```
 
-That runs end-to-end sync tests (offline create/edit/delete, photo upload, retry safety, conflicts with web edits), UI flows (first-run setup, logging a snag through the form), and writes screenshots of every screen to `android/app/screenshots/`. Without `SNAGS_SERVER` set, the tests are skipped.
+That runs end-to-end sync tests (offline create/edit/delete, photo upload, retry safety, conflicts with web edits), phone-only mode (including on-device reports and moving to a NAS), UI flows (first-run setup, logging a snag through the form), and writes screenshots of every screen to `android/app/screenshots/`. Without `SNAGS_SERVER` set, only the phone-only tests run; the rest are skipped.
 
 Code layout: `data/` holds the Room database, outbox and sync (`Repository.kt`), HTTP client (`Api.kt`) and photo processing. `ui/` holds the Compose screens.
 
