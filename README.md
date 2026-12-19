@@ -53,6 +53,27 @@ Using **two datasets** lets you snapshot and replicate them separately. One data
 
 If you expose the app outside your LAN, put it behind a reverse proxy with HTTPS and set `AUTH_USER`/`AUTH_PASSWORD`.
 
+## Android app
+
+`android/` holds a small native Android app (Kotlin, ~2 MB) that wraps the web app. On first launch you enter your TrueNAS address, e.g. `192.168.1.50:3080`. It adds the things a browser tab doesn't do well:
+
+- Opens the camera or gallery straight from the photo buttons
+- PDF/CSV exports download inside the app, then **Open**, **Share** (e.g. email the PDF to the builder) or **Save to Downloads**
+- "Share as text" on a snag uses the Android share sheet
+- Login prompt if you set `AUTH_USER`/`AUTH_PASSWORD`, remembered on the phone
+- Full-screen, follows light/dark mode, back button works through the app's pages
+- Settings → Android app → **Change server address**
+
+Because the UI is loaded from your server, updating the server updates the app. You only need a new APK if the Android code itself changes.
+
+**Getting the APK**: every push to `main` that touches `android/` runs `.github/workflows/android.yml` and attaches `snags.apk` to the **"Android app (latest)"** release on GitHub (every run also keeps it as a build artifact). Open that release on your phone, download `snags.apk` and open it. Android will ask you to allow installs from your browser or file manager the first time.
+
+All builds are signed with the same key (`android/app/snags.keystore`, committed on purpose), so new versions install over old ones and keep your settings. That key is only for sideloading. Don't reuse it for a Play Store release.
+
+The app allows plain `http://` because it's meant for your home network. To use it away from home, use a VPN (e.g. Tailscale or WireGuard on TrueNAS) or a reverse proxy with HTTPS. It also trusts user-installed CA certificates, so a self-signed certificate works once its CA is installed on the phone.
+
+Build it yourself with the Android SDK and JDK 17+: `cd android && ./gradlew assembleRelease` → `app/build/outputs/apk/release/app-release.apk`.
+
 ## Development
 
 ```bash
