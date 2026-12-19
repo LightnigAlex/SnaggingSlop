@@ -22,8 +22,14 @@ export function photoUrl(snagId: number, photoId: string, variant: Variant = 'fu
   return `/photos/${snagId}/${photoId}${SUFFIX[variant]}.jpg`;
 }
 
-export async function storePhoto(snagId: number, input: Buffer): Promise<{ id: string; width: number; height: number }> {
-  const id = crypto.randomUUID();
+export const PHOTO_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function storePhoto(
+  snagId: number,
+  input: Buffer,
+  requestedId?: string,
+): Promise<{ id: string; width: number; height: number }> {
+  const id = requestedId && PHOTO_ID_RE.test(requestedId) ? requestedId.toLowerCase() : crypto.randomUUID();
   await fs.mkdir(path.join(config.photosDir, String(snagId)), { recursive: true });
 
   // .rotate() with no args applies EXIF orientation so phone photos stand upright.

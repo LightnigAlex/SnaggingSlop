@@ -1,14 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Snags</string>
-    <string name="setup_title">Connect to your server</string>
-    <string name="setup_body">Enter the address of the Snagging app on your TrueNAS, the same one you\'d type into a browser, e.g. 192.168.1.50:3080</string>
-    <string name="server_address">Server address</string>
-    <string name="username_optional">Username (only if you set AUTH_USER)</string>
-    <string name="password_optional">Password</string>
-    <string name="connect">Connect</string>
-    <string name="cancel">Cancel</string>
-    <string name="retry">Retry</string>
-    <string name="change_server">Change server</string>
-    <string name="cant_connect">Can\'t reach the server</string>
 </resources>

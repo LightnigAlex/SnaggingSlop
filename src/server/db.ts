@@ -98,6 +98,13 @@ const migrations: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // v2: stable client-side ids so the Android app can create snags/photos offline
+  // and retry uploads without creating duplicates.
+  `
+  ALTER TABLE snags ADD COLUMN uid TEXT;
+  UPDATE snags SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL;
+  CREATE UNIQUE INDEX snags_uid ON snags(uid);
+  `,
 ];
 
 function migrate(): void {

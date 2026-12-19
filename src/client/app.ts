@@ -60,15 +60,6 @@ const PRIORITY_LABEL: Record<Priority, string> = { high: 'High', medium: 'Medium
 
 // ------------------------------------------------------------------ helpers
 
-/** Present when running inside the Android app (see android/…/MainActivity.kt). */
-interface AndroidBridge {
-  share(title: string, text: string): void;
-  openServerSettings(): void;
-  serverUrl(): string;
-  version(): string;
-}
-const android = (window as unknown as { SnagsAndroid?: AndroidBridge }).SnagsAndroid;
-
 /** Clipboard API only exists on https/localhost, so fall back for http://NAS-IP. */
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -501,7 +492,7 @@ async function viewSnag(id: number) {
       <div class="section-title">Share</div>
       <div class="btn-row">
         <a class="btn secondary" href="/api/export/pdf?ids=${snag.id}" target="_blank" rel="noopener">PDF of this snag</a>
-        <button class="btn secondary" id="copy-text">${android || 'share' in navigator ? 'Share as text' : 'Copy as text'}</button>
+        <button class="btn secondary" id="copy-text">${'share' in navigator ? 'Share as text' : 'Copy as text'}</button>
       </div>
 
       <div style="margin-top:28px"><button class="btn danger" id="delete">Delete snag</button></div>`,
@@ -581,7 +572,6 @@ async function viewSnag(id: number) {
         snag.builder_ref ? `Builder ref: ${snag.builder_ref}` : '',
         snag.description,
       ].filter(Boolean).join('\n');
-      if (android) return android.share(`Snag #${snag.id}`, text);
       if ('share' in navigator) {
         try {
           await navigator.share({ title: `Snag #${snag.id}`, text });
@@ -912,16 +902,7 @@ async function viewSettings() {
       <button class="btn secondary" type="submit">Add room</button>
     </form>
     <p class="hint">Rooms with snags can't be deleted until the snags are moved or removed.</p>
-    ${
-      android
-        ? `<div class="section-title">Android app</div>
-    <div class="card list">
-      <div><div class="grow"><b>Server</b><div class="sub ellipsis">${esc(android.serverUrl())}</div></div></div>
-    </div>
-    <div style="margin-top:10px"><button class="btn secondary" id="change-server">Change server address</button></div>
-    <p class="hint">App version ${esc(android.version())}</p>`
-        : ''
-    }`,
+    `,
   );
 
   $<HTMLFormElement>('#settings-form', view).addEventListener('submit', async (e) => {
@@ -978,7 +959,6 @@ async function viewSettings() {
       }
     }),
   );
-  $('#change-server', view)?.addEventListener('click', () => android?.openServerSettings());
   $<HTMLFormElement>('#room-form', view).addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target as HTMLFormElement);

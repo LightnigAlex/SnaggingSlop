@@ -11,7 +11,8 @@ import {
   PHOTO_KINDS,
 } from './db.js';
 import { config } from './config.js';
-import { storePhoto, deletePhotoFiles, deleteSnagPhotoDir, photoUrl } from './photos.js';
+import { storePhoto, deletePhotoFiles, deleteSnagPhotoDir, photoUrl, PHOTO_ID_RE } from './photos.js';
+import crypto from 'node:crypto';
 import { streamPdfReport, streamCsv, type ExportFilter } from './export.js';
 
 export class HttpError extends Error {
@@ -67,6 +68,7 @@ function csvList(v: unknown): string[] {
 
 interface SnagRow {
   id: number;
+  uid: string;
   room_id: number;
   room_name: string;
   title: string;
@@ -101,15 +103,37 @@ function getSnag(id: number) {
   if (!row) throw new HttpError(404, 'Snag not found');
   const photos = db
     .prepare('SELECT * FROM photos WHERE snag_id = ? ORDER BY kind, created_at')
-    .all(id) as Array<{ id: string; snag_id: number; kind: string; caption: string; width: number; height: number; created_at: string }>;
+    .all(id) as unknown as PhotoRow[];
+  return { ...snagDto(row), photos: photos.map(photoDto) };
+}
+
+interface PhotoRow {
+  id: string;
+  snag_id: number;
+  kind: string;
+  caption: string;
+  width: number;
+  height: number;
+  created_at: string;
+}
+
+function photoDto(p: PhotoRow) {
   return {
-    ...snagDto(row),
-    photos: photos.map((p) => ({
-      ...p,
-      url: photoUrl(id, p.id, 'full'),
-      thumb_url: photoUrl(id, p.id, 'thumb'),
-    })),
+    ...p,
+    url: photoUrl(p.snag_id, p.id, 'full'),
+    medium_url: photoUrl(p.snag_id, p.id, 'medium'),
+    thumb_url: photoUrl(p.snag_id, p.id, 'thumb'),
   };
+}
+
+const UID_RE = /^[0-9a-zA-Z-]{8,64}$/;
+
+/** Accept a client-supplied timestamp (e.g. when a snag was logged offline). */
+function clientTime(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = Date.parse(v);
+  if (Number.isNaN(t) || t > Date.now() + 86_400_000 || t < Date.parse('2000-01-01')) return undefined;
+  return new Date(t).toISOString();
 }
 
 export function querySnags(filter: ExportFilter): SnagRow[] {
@@ -181,6 +205,28 @@ const upload = multer({
 api.get('/meta', (_req, res) => {
   res.json({ statuses: STATUSES, priorities: PRIORITIES, categories: CATEGORIES, photoKinds: PHOTO_KINDS });
 });
+
+/** Everything the Android app caches, in one request. */
+api.get(
+  '/sync',
+  wrap((_req, res) => {
+    const rooms = db.prepare('SELECT id, name, floor, sort_order FROM rooms ORDER BY sort_order, name').all();
+    const snags = querySnags({}).map(snagDto);
+    const photos = db.prepare('SELECT * FROM photos ORDER BY kind, created_at').all() as unknown as PhotoRow[];
+    const bySnag = new Map<number, ReturnType<typeof photoDto>[]>();
+    for (const p of photos) {
+      if (!bySnag.has(p.snag_id)) bySnag.set(p.snag_id, []);
+      bySnag.get(p.snag_id)!.push(photoDto(p));
+    }
+    res.json({
+      server_time: nowIso(),
+      meta: { statuses: STATUSES, priorities: PRIORITIES, categories: CATEGORIES, photoKinds: PHOTO_KINDS },
+      settings: getSettings(),
+      rooms,
+      snags: snags.map((s) => ({ ...s, photos: bySnag.get(s.id) ?? [] })),
+    });
+  }),
+);
 
 // Settings (property name etc. used on the PDF cover)
 const SETTING_KEYS = ['propertyName', 'address', 'builder', 'preparedBy'] as const;
@@ -296,18 +342,30 @@ api.post(
   '/snags',
   wrap((req, res) => {
     const b = req.body ?? {};
+    let uid: string = crypto.randomUUID();
+    if (b.uid !== undefined) {
+      if (typeof b.uid !== 'string' || !UID_RE.test(b.uid)) throw new HttpError(400, 'invalid uid');
+      uid = b.uid;
+      // Retried upload of a snag we already have: return it rather than duplicating.
+      const existing = db.prepare('SELECT id FROM snags WHERE uid = ?').get(uid) as { id: number } | undefined;
+      if (existing) {
+        res.status(200).json(getSnag(existing.id));
+        return;
+      }
+    }
     const roomId = intParam(b.room_id, 'room_id');
     if (!db.prepare('SELECT 1 FROM rooms WHERE id = ?').get(roomId)) throw new HttpError(400, 'Unknown room');
     const status = oneOf(b, 'status', STATUSES) ?? 'open';
-    const now = nowIso();
+    const now = clientTime(b.created_at) ?? nowIso();
     const r = db
       .prepare(
-        `INSERT INTO snags (room_id, title, description, location, category, priority, status, builder_ref,
+        `INSERT INTO snags (uid, room_id, title, description, location, category, priority, status, builder_ref,
           created_at, updated_at, reported_at, fixed_at, closed_at)
-         VALUES (:room_id, :title, :description, :location, :category, :priority, :status, :builder_ref,
+         VALUES (:uid, :room_id, :title, :description, :location, :category, :priority, :status, :builder_ref,
           :now, :now, :reported_at, :fixed_at, :closed_at)`,
       )
       .run({
+        uid,
         room_id: roomId,
         title: str(b, 'title', 200, true)!,
         description: str(b, 'description', 5000) ?? '',
@@ -387,6 +445,15 @@ api.post(
     const kind = oneOf(req.body ?? {}, 'kind', PHOTO_KINDS) ?? 'before';
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
     if (!files.length) throw new HttpError(400, 'No photos uploaded');
+    // Optional client-chosen photo id (single-file uploads only) makes retries idempotent.
+    const requestedId = typeof req.body?.id === 'string' && PHOTO_ID_RE.test(req.body.id) && files.length === 1
+      ? req.body.id.toLowerCase()
+      : undefined;
+    if (requestedId && db.prepare('SELECT 1 FROM photos WHERE id = ?').get(requestedId)) {
+      res.status(200).json(getSnag(snagId));
+      return;
+    }
+    const takenAt = clientTime(req.body?.created_at);
 
     const insert = db.prepare(
       'INSERT INTO photos (id, snag_id, kind, caption, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -394,14 +461,14 @@ api.post(
     for (const file of files) {
       let stored;
       try {
-        stored = await storePhoto(snagId, file.buffer);
+        stored = await storePhoto(snagId, file.buffer, requestedId);
       } catch {
         throw new HttpError(
           415,
           `Couldn't read ${file.originalname || 'image'}. If it's a HEIC photo, try uploading from your phone's browser, or set the camera to "Most Compatible".`,
         );
       }
-      insert.run(stored.id, snagId, kind, '', stored.width, stored.height, nowIso());
+      insert.run(stored.id, snagId, kind, '', stored.width, stored.height, takenAt ?? nowIso());
     }
     db.prepare('UPDATE snags SET updated_at = ? WHERE id = ?').run(nowIso(), snagId);
     res.status(201).json(getSnag(snagId));
